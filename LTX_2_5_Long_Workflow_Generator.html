@@ -1258,7 +1258,7 @@ loadSettings();
     const g = document.getElementById("btnGenerate"); if(!g || document.getElementById("btnApiExport")) return;
     const mk=(id,label,mode,tip)=>{ const b=document.createElement("button"); b.id=id; b.type="button"; b.className=g.className||"secondary"; if(!b.className) b.className="secondary"; b.textContent=label; b.title=tip; b.onclick=()=>{ pending=mode; g.click(); setTimeout(()=>{pending=null;},3000); }; return b; };
     const b1=mk("btnApiExport","Download API JSON","api","ComfyUI API format (for /prompt, scripts, LM Studio)");
-    const b2=mk("btnApiExportPh","Download API JSON ({{PROMPT}})","ph","API format with the main prompt replaced by {{PROMPT}} – drop into C:\\Users\\Daddy\\comfy-mcp\\workflows");
+    const b2=mk("btnApiExportPh","Download API JSON ({{PROMPT}})","ph","API format with the main prompt replaced by {{PROMPT}} – drop into %USERPROFILE%\\comfy-mcp\\workflows");
     g.after(b1); b1.after(b2); g.after(document.createTextNode(" ")); b1.after(document.createTextNode(" "));
   }
   if (document.readyState==="loading") document.addEventListener("DOMContentLoaded", addButtons); else addButtons();
