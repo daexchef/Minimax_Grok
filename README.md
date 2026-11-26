@@ -64,7 +64,8 @@ All HTML files are **single-file, zero-install**. Open in Chrome / Edge / Firefo
 
 | File | Purpose |
 |------|---------|
-| [`MiniMax_H3_Long_Workflow_Generator.html`](MiniMax_H3_Long_Workflow_Generator.html) | Classic last-frame chaining + official H3 planner grammar + full graph emission |
+| [`MiniMax_H3_Long_Workflow_Generator_V3aV2.html`](MiniMax_H3_Long_Workflow_Generator_V3aV2.html) | **Local RTX 5080 (16 GB) first.** Idea → Grok or LM Studio → validated per-clip H3 prompts → one block per clip, last-frame chaining, one shared seed, crossfade + color match, ready-to-queue API JSON |
+| [`MiniMax_H3_Long_Workflow_Generator_V3aV1.html`](MiniMax_H3_Long_Workflow_Generator_V3aV1.html) | Previous version: last-frame chaining + overlap crossfade, color match, optional RIFE |
 | [`MiniMax_H3_Multishot_Seamless_Workflow_Generator.html`](MiniMax_H3_Multishot_Seamless_Workflow_Generator.html) | Builds Joey Gambino’s `minimaxH330SecondSeamless_v13` graph (H3MultishotMemorySampler + script slots) |
 | [`MiniMax_H3_Local_VRAM_Workflow_Generator.html`](MiniMax_H3_Local_VRAM_Workflow_Generator.html) | Local GPU: probe Comfy VRAM → 0.2–0.4 MP canvas + clip length; step sweep 20/16/12/8 for quality tests |
 | [`MiniMax_H3_PRO6000_Cinematic_Workflow_Generator.html`](MiniMax_H3_PRO6000_Cinematic_Workflow_Generator.html) | RunPod RTX PRO 6000 (96 GB): 1344×768, 25 steps, unpruned INT8. **Hero path only — not for prompt iteration.** |
@@ -174,7 +175,8 @@ Must already look like the first frame of segment 1 (same character, wardrobe, f
 
 ```
 generate_h3_long_workflow.py          # Core Python generator
-MiniMax_H3_Long_Workflow_Generator.html
+MiniMax_H3_Long_Workflow_Generator_V3aV2.html
+MiniMax_H3_Long_Workflow_Generator_V3aV1.html
 MiniMax_H3_Multishot_Seamless_Workflow_Generator.html
 MiniMax_H3_Local_VRAM_Workflow_Generator.html
 MiniMax_H3_PRO6000_Cinematic_Workflow_Generator.html
@@ -212,6 +214,6 @@ docs/                                 # UI screenshots + Master Bot briefing
 
 ---
 
-**Start here:** open `Long_Video_Workflow_Studio.html` or `MiniMax_H3_Long_Workflow_Generator.html` in your browser and generate your first long H3 workflow in under a minute.
+**Start here:** open `Long_Video_Workflow_Studio.html` or `MiniMax_H3_Long_Workflow_Generator_V3aV2.html` in your browser and generate your first long H3 workflow in under a minute.
 
 Questions, improvements, or new engine support? Open an issue or PR.
