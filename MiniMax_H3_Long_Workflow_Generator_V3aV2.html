@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MiniMax H3 Long Workflow Generator V2</title>
+<title>MiniMax H3 Long Workflow Generator V3aV2 · RTX 5080 local</title>
 <style>
   :root {
     --bg: #0f1115;
@@ -79,6 +79,10 @@
   button.secondary:hover { background: #353e52; }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+  .clip-card { border: 1px solid #2a3344; border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+  .clip-card h3 { margin: 0 0 6px; font-size: 0.95rem; }
+  .clip-card textarea { min-height: 150px; }
+  .clip-card .warn { color: #f0c36b; font-size: 0.8rem; }
   .status {
     margin-top: 14px;
     padding: 11px 14px;
@@ -129,14 +133,18 @@
 </head>
 <body>
 
-<h1>MiniMax H3 Long Workflow Generator V2 <span class="mode-badge" id="modeBadge">T2V</span></h1>
+<h1>MiniMax H3 Long Workflow Generator V3aV2 <span class="mode-badge">RTX 5080 · 16 GB</span> <span class="mode-badge" id="modeBadge">T2V</span></h1>
 <p class="subtitle">Browser-based • API optional • Grok, LM Studio, or any OpenAI-compatible host • Size presets • Text-to-Video or Image-to-Video • Seamless clip chaining</p>
+<p class="subtitle">V3aV2: built for rendering on this laptop (RTX 5080, 16 GB) with local ComfyUI at http://127.0.0.1:8188. Type an idea → Grok or LM Studio writes one official MiniMax H3 prompt per clip → the page checks them → you edit → it builds one block per clip, chained last frame → first frame, all on ONE shared seed, joined with an 8-frame crossfade + color match. Total length ÷ clip length = number of clips, so a 16 GB card can make videos far longer than 15 s.</p>
 
 <div class="top-actions">
   <div class="actions">
-    <button id="btnPlan">Generate Segments (local)</button>
-    <button id="btnGenerate" class="secondary">Generate Workflow JSON</button>
+    <button id="btnPlan">Plan clips with LLM</button>
+    <button id="btnGenerate" class="secondary">Download UI workflow JSON</button>
     <button id="btnDownloadSeg" class="secondary">Download segments.json</button>
+    <button id="btnQueue" class="secondary" title="Checks every node exists in your ComfyUI, then sends the API JSON to /prompt">Queue in ComfyUI</button>
+    <button id="btnCheckNodes" class="secondary" title="Asks ComfyUI /object_info whether every node this workflow uses is installed">Check nodes</button>
+    <button id="btnClearVram" class="secondary" title="Unload models from ComfyUI memory (POST /free) using the ComfyUI URL under Advanced model names">Clear VRAM</button>
   </div>
   <div id="status" class="status"></div>
 </div>
@@ -153,16 +161,16 @@
     <div class="row">
       <div>
         <label>Total duration (seconds)</label>
-        <input type="number" id="duration" value="60" min="4" max="600" step="1">
+        <input type="number" id="duration" value="30" min="3" max="900" step="1">
       </div>
       <div>
         <label>Target segment / clip length (s)</label>
-        <input type="number" id="segLen" value="4" min="3" max="15" step="0.5">
+        <input type="number" id="segLen" value="5" min="3" max="15" step="0.5">
       </div>
     </div>
     <p class="hint">
       Live calc: <span class="clip-calc" id="clipCalc">≈ 15 clips</span>
-      &nbsp;·&nbsp; Example: 60 s + 4 s → 15 clips. 60 s + 10 s → 6 clips.
+      &nbsp;·&nbsp; Example: 30 s ÷ 5 s → 6 clips on the 5080. 60 s ÷ 5 s → 12 clips. Clips render one after another, so peak VRAM stays at one clip.
     </p>
   </div>
 
@@ -173,7 +181,7 @@
     <select id="provider">
       <option value="none">None / Local generator (no API)</option>
       <option value="xai">Grok (xAI)</option>
-      <option value="lmstudio">LM Studio (local)</option>
+      <option value="lmstudio" selected>LM Studio (local)</option>
       <option value="custom">Custom (OpenAI-compatible)</option>
       <option value="openai">OpenAI</option>
       <option value="anthropic">Anthropic</option>
@@ -208,7 +216,7 @@
 
     <div id="lmstudioGroup" style="display:none">
       <label>LM Studio base URL</label>
-      <input type="text" id="lmstudioUrl" value="http://127.0.0.1:1234/v1" placeholder="http://192.168.1.20:1234/v1">
+      <input type="text" id="lmstudioUrl" value="http://127.0.0.1:1234/v1" placeholder="http://127.0.0.1:1234/v1">
       <label>Loaded models</label>
       <select id="lmstudioModelSelect">
         <option value="">Custom / type below</option>
@@ -253,6 +261,14 @@
   <div class="panel full">
     <h2>3. Mode & Workflow Settings</h2>
 
+    <label>Hardware profile</label>
+    <select id="hwProfile">
+      <option value="local5080" selected>This laptop · RTX 5080 16 GB · 864×480 · ~5 s clips · w6a8 model + Turbo LoRA</option>
+      <option value="runpod">RunPod RTX PRO 6000 · 1344×768 · ~15 s clips · int8 model</option>
+      <option value="custom">Custom (keep my own settings)</option>
+    </select>
+    <p class="hint">Picking a profile fills size, clip length, steps, model and memory settings. You can still change any field after.</p>
+
     <label>Generation mode</label>
     <select id="genMode">
       <option value="t2v" selected>Text-to-Video (no start image needed)</option>
@@ -270,10 +286,10 @@
         <option value="480x864">480×864 · 9:16 · 0.41 MP · local 12 GB</option>
         <option value="544x960">544×960 · 9:16 · 0.52 MP</option>
         <option value="608x1088">608×1088 · 9:16 · 0.66 MP</option>
-        <option value="768x1344" selected>768×1344 · 9:16 · 1.03 MP · native</option>
+        <option value="768x1344">768×1344 · 9:16 · 1.03 MP · native</option>
       </optgroup>
       <optgroup label="Landscape 16:9">
-        <option value="864x480">864×480 · 16:9 · 0.41 MP</option>
+        <option value="864x480" selected>864×480 · 16:9 · 0.41 MP · RTX 5080 local</option>
         <option value="960x544">960×544 · 16:9 · 0.52 MP</option>
         <option value="1056x608">1056×608 · 16:9 · 0.64 MP</option>
         <option value="1152x640">1152×640 · 16:9 · 0.74 MP</option>
@@ -289,18 +305,60 @@
     <div class="row">
       <div>
         <label>Width</label>
-        <input type="number" id="width" value="768" min="64" step="32">
+        <input type="number" id="width" value="864" min="64" step="32">
       </div>
       <div>
         <label>Height</label>
-        <input type="number" id="height" value="1344" min="64" step="32">
+        <input type="number" id="height" value="480" min="64" step="32">
       </div>
       <div>
         <label>Steps</label>
         <input type="number" id="steps" value="8" min="4" max="30">
       </div>
     </div>
-    <p class="hint" id="sizeHint">768×1344 · 1.03 MP · multiple of 32</p>
+    <p class="hint" id="sizeHint">864×480 · 0.41 MP · multiple of 32</p>
+    <div class="row">
+      <div>
+        <label>Shared seed (every clip uses this)</label>
+        <input type="number" id="seed" value="144012845932748" min="0" step="1">
+        <div class="actions"><button type="button" id="btnRandSeed" class="secondary">Randomize seed</button></div>
+      </div>
+      <div>
+        <label>Seed control after generate</label>
+        <select id="seedControl">
+          <option value="fixed" selected>fixed (recommended)</option>
+          <option value="randomize">randomize</option>
+          <option value="increment">increment</option>
+        </select>
+        <p class="hint">One “Shared Seed” node feeds every clip’s noise, so all clips always use the same number — even if you set randomize in ComfyUI.</p>
+      </div>
+      <div>
+        <label>Free VRAM between clips</label>
+        <select id="freeVram">
+          <option value="light" selected>Light — empty CUDA cache (recommended 16 GB)</option>
+          <option value="aggressive">Aggressive — unload models (slower, reloads each clip)</option>
+          <option value="off">Off</option>
+        </select>
+        <p class="hint">Uses ComfyUI-FreeMemory “Free Memory (Image)” on each last frame before the next clip starts.</p>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label>Turbo LoRA</label>
+        <select id="turboLora">
+          <option value="on" selected>On (8 steps)</option>
+          <option value="off">Off (use 16–20 steps)</option>
+        </select>
+      </div>
+      <div>
+        <label>Turbo LoRA file (models\loras)</label>
+        <input type="text" id="loraName" value="minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors">
+      </div>
+      <div>
+        <label>LoRA strength</label>
+        <input type="number" id="loraStrength" value="1" min="0" max="2" step="0.05">
+      </div>
+    </div>
     <p class="hint">Presets are multiples of 32. Native short edge is 768 (768×1344 or 1344×768). 480×864 stays near 0.4 MP for a 12 GB card. Custom accepts any width and height. Turbo LoRA: 6–8 steps. Base model without LoRA: usually 16–20.</p>
 
     <details id="advModels">
@@ -326,12 +384,12 @@
         <div>
           <label>UNET</label>
           <select id="unetSelect"><option value="">Custom / type below</option></select>
-          <input type="text" id="unetName" value="minimax_h3_fl2va_pruned_int8_convrot.safetensors">
+          <input type="text" id="unetName" value="minimax_h3_fl2va_pruned_w6a8.safetensors">
         </div>
         <div>
           <label>CLIP</label>
           <select id="clipSelect"><option value="">Custom / type below</option></select>
-          <input type="text" id="clipName" value="qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors">
+          <input type="text" id="clipName" value="qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors">
         </div>
       </div>
       <div class="row">
@@ -349,21 +407,111 @@
     </details>
   </div>
 
+
+  <!-- Seam smoothing (V3aV1) -->
+  <div class="panel full">
+    <h2>3b. Seam smoothing</h2>
+    <p class="hint">These options hide the cut between clips. Leave last-frame continuation on (that is how V3 already works). Set Overlap frames to 0 and turn Color match and RIFE off to get the original V3 ImageBatch join.</p>
+    <div class="row">
+      <div>
+        <label>Last-frame continuation</label>
+        <select id="lastFrameContinue">
+          <option value="on" selected>On (recommended)</option>
+          <option value="off">Off</option>
+        </select>
+        <p class="hint">Clip 2 and later use the previous clip’s last frame as MiniMaxH3ImageToVideo first_frame (core ImageFromBatch, index −1). No cycles — the frame is always fed into the next clip, never back into the same one.</p>
+      </div>
+      <div>
+        <label>Overlap frames (crossfade)</label>
+        <input type="number" id="overlapFrames" value="8" min="0" max="48" step="1">
+        <p class="hint">0 = plain ImageBatch join (V3). 8 frames ≈ ⅓ second at 24 fps. Uses KJNodes ImageBatchJoinWithTransition (fade). Keep this smaller than the shortest clip.</p>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label>Crossfade easing</label>
+        <select id="fadeInterpolation">
+          <option value="linear">linear</option>
+          <option value="ease_in">ease_in</option>
+          <option value="ease_out">ease_out</option>
+          <option value="ease_in_out" selected>ease_in_out</option>
+          <option value="bounce">bounce</option>
+          <option value="elastic">elastic</option>
+          <option value="glitchy">glitchy</option>
+          <option value="exponential_ease_out">exponential_ease_out</option>
+        </select>
+      </div>
+      <div>
+        <label>Color match</label>
+        <select id="colorMatch">
+          <option value="on" selected>On (recommended)</option>
+          <option value="off">Off</option>
+        </select>
+        <p class="hint">KJNodes ColorMatch grades each later clip to the previous clip’s last frame (method mkl, adjustable strength).</p>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label>Color match method</label>
+        <select id="colorMatchMethod">
+          <option value="mkl" selected>mkl</option>
+          <option value="hm">hm</option>
+          <option value="reinhard">reinhard</option>
+          <option value="mvgd">mvgd</option>
+          <option value="hm-mvgd-hm">hm-mvgd-hm</option>
+          <option value="hm-mkl-hm">hm-mkl-hm</option>
+        </select>
+      </div>
+      <div>
+        <label>Color match strength</label>
+        <input type="number" id="colorMatchStrength" value="1" min="0" max="10" step="0.05">
+      </div>
+      <div>
+        <label>Frame interpolation (RIFE)</label>
+        <select id="rifeMultiplier">
+          <option value="0" selected>Off</option>
+          <option value="2">2× (48 fps) — needs comfyui-frame-interpolation (not installed on this laptop)</option>
+          <option value="4">4× (96 fps) — needs comfyui-frame-interpolation</option>
+        </select>
+        <p class="hint">Optional. Applied to the final joined video. FPS is multiplied by the same amount so the video does not slow down and audio stays in sync.</p>
+      </div>
+    </div>
+    <div class="speed-note">
+      <strong>Custom node packs this page may add</strong> (ComfyUI Manager can install them from the cnr_id on each node):
+      <ul class="tips-list" style="margin-top:8px">
+        <li><strong>Always (same as V3)</strong>: ComfyUI core (MiniMaxH3ImageToVideo, ImageFromBatch, ImageBatch, AudioConcat, CreateVideo) and <code>comfyui-h3-multishot</code> for <code>H3AudioTrimStart</code>. Sage Attention is <code>comfyui-kjnodes</code> (<code>PathchSageAttentionKJ</code>).</li>
+        <li><strong>Overlap &gt; 0 or Color match on</strong>: <code>comfyui-kjnodes</code> — <code>ImageBatchJoinWithTransition</code> and <code>ColorMatch</code>.</li>
+        <li><strong>RIFE on</strong>: <code>comfyui-frame-interpolation</code> — <code>RIFE VFI</code> (default checkpoint rife47.pth).</li>
+      </ul>
+    </div>
+  </div>
+
   <!-- Segments -->
   <div class="panel full">
-    <h2>4. Segments (editable)</h2>
+    <h2>4. Clip prompts (check &amp; edit before building)</h2>
+    <div class="actions">
+      <button type="button" id="btnValidate" class="secondary">Validate &amp; fix prompts</button>
+      <button type="button" id="btnLocalPlan" class="secondary">Fill with simple local prompts (no LLM)</button>
+    </div>
+    <div id="validation" class="status"></div>
+    <div id="clipCards"></div>
+    <details style="margin-top:12px"><summary>Raw segments JSON (advanced)</summary>
     <p class="hint">Paste planner JSON, edit by hand, generate locally, or let an LLM create it. Continuity language is injected automatically on non-first segments so last-frame (or latent) joins stay as seamless as possible. First segment is pure T2V when that mode is selected.</p>
-    <textarea id="segmentsJson" style="min-height:210px" placeholder='{"enhanced_overall":"...","total_seconds":60,"segments":[{"index":1,"approx_seconds":4,"prompt":"..."}]}'></textarea>
+    <textarea id="segmentsJson" style="min-height:210px" placeholder='{"enhanced_overall":"...","total_seconds":30,"segments":[{"index":1,"approx_seconds":5,"prompt":"..."}]}'></textarea>
+    </details>
   </div>
 
   <!-- Speed & Seamless tips -->
   <div class="panel full">
     <h2>Speed & Seamless Joining</h2>
     <ul class="tips-list">
-      <li><strong>Current chaining</strong> uses last-frame → first-frame + strong continuity language in every prompt. This is solid and already implemented in the generated workflow (duplicate first frames are trimmed, video + audio are concatenated).</li>
-      <li><strong>For truly seamless motion & audio</strong> across many short clips, install <code>ComfyUI-H3-Project-Suite</code> or <code>ComfyUI_MiniMax_H3_Extender</code> and later swap the hand-off to latent / motion-context mode. The generator structure supports that upgrade.</li>
-      <li><strong>Speed stack (recommended)</strong>: keep SageAttention + EasyCache (already in the workflow) → add a Turbo LoRA (v4 / EMA preferred) → set Steps to 6–8. Community reports 3–5× wall-clock reduction with usable quality.</li>
-      <li><strong>4-second clips</strong> give tight narrative control (15 joins on a 60 s video) but increase the number of potential soft resets. 6–10 s is often a better continuity/speed compromise unless you specifically need rapid cuts.</li>
+      <li><strong>Last-frame continuation</strong> (default on, same as V3) locks the last pixel as the next first frame, then resamples at denoise 1.0. That holds a pose. It does not carry velocity. A still cannot make motion flow. Do not use it across a location or time change.</li>
+      <li><strong>Overlap + crossfade</strong> (default 8 frames) blends the last 8 frames of clip N with the first 8 frames of clip N+1 using KJNodes <code>ImageBatchJoinWithTransition</code> (fade). The joined video is shorter by those overlap frames at each cut, and <code>H3AudioTrimStart</code> cuts the same number of seconds (overlap ÷ 24) off the start of the later clip’s audio so lip sync does not drift. With overlap set to 0 and last-frame on, V3’s 1-frame trim + ImageBatch path is used instead.</li>
+      <li><strong>Color match</strong> (default on) runs KJNodes <code>ColorMatch</code> on each later clip against the previous clip’s last frame, then the join uses the graded frames. The next clip’s first_frame still comes from the raw generated last frame, not the graded copy.</li>
+      <li><strong>RIFE</strong> (default off) interpolates the final joined video and raises FPS by the same multiplier (2× → 48 fps) so duration and audio stay aligned.</li>
+      <li><strong>True motion handoff</strong> (velocity across the cut) still needs <code>MiniMax_H3_PRO6000_Cinematic_Workflow_Generator.html</code> / <code>H3MultishotMemorySampler</code>. Invented nodes such as H3LatentHandoff or SeamSmoothOpticalFlow are not used here.</li>
+      <li><strong>RTX 5080 16 GB (this laptop)</strong>: 864×480, ~5 s clips (124 frames), w6a8 FL2VA model + 8-step Turbo LoRA, Free VRAM “Light”. If you hit out-of-memory, drop to 736×416 (custom) or set Free VRAM to Aggressive. Longer videos = more clips, not longer clips.</li>
+      <li><strong>Speed stack (recommended)</strong>: keep SageAttention + EasyCache (already in the workflow) → add a Turbo LoRA (v4 / EMA preferred) → set Steps to 6–8. Peak VRAM stays roughly equal to a single clip because generation is sequential.</li>
       <li><strong>Start image</strong> (I2V mode) must closely match the first segment’s character, clothing, environment and framing for best results.</li>
     </ul>
     <div class="speed-note">
@@ -378,7 +526,22 @@
 // ------------------------------------------------------------------
 const $ = id => document.getElementById(id);
 
-const SETTINGS_KEY = "h3long_generator_v2";
+const SETTINGS_KEY = "h3long_generator_v3av2";
+const SETTINGS_KEY_LEGACY = "h3long_generator_v3av1";
+// Only LLM settings carry over from V3aV1, so the 5080 render defaults are not overwritten by old RunPod sizes.
+const LEGACY_KEEP = ["provider","apiKey","grokModel","modelName","lmstudioUrl","lmstudioModel","customUrl","customModel","ollamaUrl","ollamaModel"];
+const HW_PROFILES = {
+  local5080: { sizePreset: "864x480", segLen: 5, steps: 8, unetName: "minimax_h3_fl2va_pruned_w6a8.safetensors", turboLora: "on", freeVram: "light", rifeMultiplier: "0" },
+  runpod:    { sizePreset: "1344x768", segLen: 15, steps: 8, unetName: "minimax_h3_fl2va_pruned_int8_convrot.safetensors", turboLora: "on", freeVram: "off", rifeMultiplier: "0" }
+};
+function applyProfile(p) {
+  const cfg = HW_PROFILES[p]; if (!cfg) return;
+  $("sizePreset").value = cfg.sizePreset; applySizePreset(cfg.sizePreset);
+  $("segLen").value = cfg.segLen; $("steps").value = cfg.steps; $("unetName").value = cfg.unetName;
+  $("turboLora").value = cfg.turboLora; $("freeVram").value = cfg.freeVram; $("rifeMultiplier").value = cfg.rifeMultiplier;
+  syncModelSelect("unetSelect", "unetName"); updateClipCalc();
+}
+function randomSeed() { return Math.floor(Math.random() * 2 ** 47); }
 const SIZE_PRESETS = {
   "480x864": [480, 864],
   "544x960": [544, 960],
@@ -406,7 +569,18 @@ const GROK_MODELS = [
 ];
 
 function loadSettings() {
-  const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+  const legacy = JSON.parse(localStorage.getItem(SETTINGS_KEY_LEGACY) || "{}");
+  const base = {};
+  LEGACY_KEEP.forEach(k => { if (legacy[k] != null) base[k] = legacy[k]; });
+  const s = Object.assign(base, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"));
+  if (s.hwProfile) $("hwProfile").value = s.hwProfile;
+  if (s.duration) $("duration").value = s.duration;
+  if (s.seed != null && s.seed !== "") $("seed").value = s.seed;
+  if (s.seedControl) $("seedControl").value = s.seedControl;
+  if (s.freeVram) $("freeVram").value = s.freeVram;
+  if (s.turboLora) $("turboLora").value = s.turboLora;
+  if (s.loraName) $("loraName").value = s.loraName;
+  if (s.loraStrength != null) $("loraStrength").value = s.loraStrength;
   if (s.provider) $("provider").value = s.provider;
   if (s.apiKey) $("apiKey").value = s.apiKey;
   if (s.modelName) $("modelName").value = s.modelName;
@@ -428,6 +602,13 @@ function loadSettings() {
   if (s.clipName) $("clipName").value = s.clipName;
   if (s.videoVae) $("videoVae").value = s.videoVae;
   if (s.audioVae) $("audioVae").value = s.audioVae;
+  if (s.lastFrameContinue) $("lastFrameContinue").value = s.lastFrameContinue;
+  if (s.overlapFrames != null) $("overlapFrames").value = s.overlapFrames;
+  if (s.fadeInterpolation) $("fadeInterpolation").value = s.fadeInterpolation;
+  if (s.colorMatch) $("colorMatch").value = s.colorMatch;
+  if (s.colorMatchMethod) $("colorMatchMethod").value = s.colorMatchMethod;
+  if (s.colorMatchStrength != null) $("colorMatchStrength").value = s.colorMatchStrength;
+  if (s.rifeMultiplier != null) $("rifeMultiplier").value = s.rifeMultiplier;
   if ($("sizePreset").value !== "custom" && SIZE_PRESETS[$("sizePreset").value] && !s.width) {
     applySizePreset($("sizePreset").value);
   }
@@ -469,9 +650,29 @@ function saveSettings() {
     unetName: $("unetName").value,
     clipName: $("clipName").value,
     videoVae: $("videoVae").value,
-    audioVae: $("audioVae").value
+    audioVae: $("audioVae").value,
+    lastFrameContinue: $("lastFrameContinue").value,
+    overlapFrames: $("overlapFrames").value,
+    fadeInterpolation: $("fadeInterpolation").value,
+    colorMatch: $("colorMatch").value,
+    colorMatchMethod: $("colorMatchMethod").value,
+    colorMatchStrength: $("colorMatchStrength").value,
+    rifeMultiplier: $("rifeMultiplier").value,
+    hwProfile: $("hwProfile").value,
+    duration: $("duration").value,
+    seed: $("seed").value,
+    seedControl: $("seedControl").value,
+    freeVram: $("freeVram").value,
+    turboLora: $("turboLora").value,
+    loraName: $("loraName").value,
+    loraStrength: $("loraStrength").value
   }));
 }
+$("hwProfile").addEventListener("change", () => { applyProfile($("hwProfile").value); saveSettings(); });
+$("btnRandSeed").addEventListener("click", () => { $("seed").value = randomSeed(); saveSettings(); showStatus("New shared seed " + $("seed").value + " — every clip will use it.", "info"); });
+["duration","seed","seedControl","freeVram","turboLora","loraName","loraStrength"].forEach(id => {
+  $(id).addEventListener("change", saveSettings);
+});
 
 $("provider").addEventListener("change", () => {
   const p = $("provider").value;
@@ -482,6 +683,10 @@ $("provider").addEventListener("change", () => {
   saveSettings();
 });
 $("genMode").addEventListener("change", () => { toggleModeUI(); saveSettings(); });
+["lastFrameContinue","overlapFrames","fadeInterpolation","colorMatch","colorMatchMethod","colorMatchStrength","rifeMultiplier"].forEach(id => {
+  $(id).addEventListener("change", saveSettings);
+  $(id).addEventListener("input", saveSettings);
+});
 $("apiKey").addEventListener("change", saveSettings);
 $("modelName").addEventListener("change", saveSettings);
 $("grokModel").addEventListener("change", () => {
@@ -546,6 +751,15 @@ $("advModels").addEventListener("toggle", () => {
 
 const WEIGHT_EXT = /\.(safetensors|sft|gguf|pt|pth|ckpt|bin)$/i;
 const MODEL_FOLDERS = ["diffusion_models", "unet", "text_encoders", "clip", "vae"];
+
+// ComfyUI on Windows names subfolder models with a backslash (MiniMax-H3\file.safetensors).
+// The page shows them with "/", so convert back before writing the workflow.
+function comfyModelName(v) {
+  const s = String(v || "").trim();
+  if (!s.includes("/")) return s;
+  const win = window.__comfyUsesBackslash !== false && /win/i.test(navigator.platform || navigator.userAgent || "");
+  return (window.__comfyUsesBackslash || win) ? s.replace(/\//g, "\\") : s;
+}
 
 function normModelPath(name) {
   return String(name || "").replace(/\\/g, "/").replace(/^\/+/, "");
@@ -721,98 +935,256 @@ function toggleModeUI() {
 }
 
 function updateClipCalc() {
-  const total = parseFloat($("duration").value) || 60;
-  const clip = parseFloat($("segLen").value) || 4;
-  const n = Math.max(1, Math.ceil(total / clip));
-  const approx = (total / n).toFixed(1);
-  $("clipCalc").textContent = `≈ ${n} clips × ~${approx}s`;
+  const cp = clipPlan($("duration").value, $("segLen").value);
+  const frames = h3ValidLength(cp.per);
+  $("clipCalc").textContent = `${cp.n} clip${cp.n === 1 ? "" : "s"} × ~${cp.per}s (${frames} frames each at 24 fps)`;
 }
 
 function updatePlanButton() {
   const p = $("provider").value;
   $("btnPlan").textContent = p === "none"
-    ? "Generate Segments (local)"
-    : "Plan with LLM";
+    ? "Generate clip prompts (local, no LLM)"
+    : `Plan clips with ${p === "xai" ? "Grok" : p === "lmstudio" ? "LM Studio" : "LLM"}`;
 }
 
 // ------------------------------------------------------------------
 // Planner system prompt (strong continuity + respects target_segment_seconds)
 // ------------------------------------------------------------------
-const PLANNER_SYSTEM = `You are an expert MiniMax H3 video director and prompt engineer. Your job is to turn a user's rough idea into a production-ready, shot-by-shot plan for continuous long-form video generation with seamless joins.
+const PLANNER_SYSTEM = `You are an expert MiniMax H3 video director and prompt engineer. You turn a user's rough idea into a plan for ONE continuous long video that is rendered as several short clips. Each clip is rendered separately by MiniMax H3 in ComfyUI; clip 2 onward receives the previous clip's LAST FRAME as its FIRST FRAME, and all clips share the same noise seed. Every clip prompt MUST follow MiniMax's official Video Prompt Writing Guide (T2VA / I2VA).
 
-Rules:
-1. Clean and enhance the overall concept for cinematic quality, consistent character/appearance/environment, and native audio.
-2. Break the total duration into sequential segments whose length is close to the requested target_segment_seconds (normally 3–12 s). The final segment may be slightly shorter or longer if needed.
-3. Calculate the number of segments as ceil(total_seconds / target_segment_seconds).
-4. For EVERY segment write an explicit, self-contained prompt that:
-   - When it is NOT the first segment, MUST begin with strong continuity language exactly like this (adapt the bracketed details to the scene):
-     "Continue seamlessly from the supplied first frame. Preserve the same [character, clothing, environment, lighting, camera language and complete audio continuity]. No reset, no cut, no fade."
-   - Uses the structured H3 style: integrated_multimodal_description, overall_soundscape, non_diegetic_music, tracking/camera notes.
-   - Keeps identity, wardrobe, environment, lighting and camera language consistent across all shots.
-   - Describes only what happens in that short time window and advances the action naturally.
-5. Output ONLY valid JSON in this exact schema (no markdown, no commentary):
+HARD RULES
+1. Return EXACTLY required_clip_count segments (given in the user message). Not one more, not one fewer.
+2. Each segment's approx_seconds equals the clip_seconds given for that clip.
+3. Output ONLY the JSON object described at the end. No reasoning, no <think> text, no markdown fences, no commentary before or after.
+
+TASK TYPE PER CLIP
+- Clip 1 with task_mode t2v = T2VA: no image-alignment line. The prompt starts directly with the three core fields.
+- Clip 1 with task_mode i2v, and EVERY clip after clip 1 = I2VA. The prompt's FIRST line MUST be exactly:
+For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
+  then one blank line, then the three core fields. <Picture 1> is the first frame (for clip 2+ it is the last frame of the previous clip). Begin [Shot 1] from what that frame shows (same subject, wardrobe, position, framing, lighting) and develop forward.
+
+THREE CORE FIELDS (always all three, in this order, each starting on its own line)
+integrated_multimodal_description: [Shot 1] ...
+overall_soundscape: ...
+non_diegetic_music: ...
+
+CONTINUITY ACROSS CLIPS (each clip is rendered on its own, so it must carry its own anchors)
+- Write a short continuity bible first (main characters' look and clothing, location, time of day, lighting, color palette, visual style) and repeat its key anchors briefly inside EVERY clip's [Shot 1].
+- Keep the same visual style words in every clip (e.g. always "Live-action, cinematic" or always "3D CG animated").
+- Each clip covers only its own time window and continues the action from where the previous clip ended: same direction of motion, same energy, no jumps in location or time unless the user asks for one.
+- End each clip on a clear, stable frame (subject visible, not mid-blur) so the next clip starts cleanly.
+- Prefer ONE shot per clip ([Shot 1] only). Use [Shot 2] only if a cut is clearly wanted; then write "[Shot 2] At MM:SS.mmm, ..." with a time inside that clip's duration.
+- Keep the soundscape consistent (same ambience bed in every clip) and keep non_diegetic_music consistent (same instruments and tempo, or N/A in every clip).
+
+SHOT RULES (inside integrated_multimodal_description)
+- [Shot 1] has NO timestamp. Start it with the overall style and initial composition (e.g. "Live-action, cinematic, a medium-wide shot frames ...").
+- Camera motion in natural English: Zoom In/Out, Push In/Pull Out, Pan Left/Right, Truck Left/Right, Tilt Up/Down, Pedestal Up/Down, Arc Shot, Tracking Shot, Static Shot, Shake Slightly/Strongly, POV, Roll. Amplitude: "with small amplitude" / "with large amplitude". Speed: "at slow speed" / "at fast speed".
+- Every character who speaks or sings gets a stable speaker ID (S1), (S2) kept identical across ALL clips; (S1,S2) for group speech. Introduce a speaker with a short identity (age, gender, voice) outside the tag. Dialogue and lyrics go inside <d>[Language] exact words</d>, e.g. The chef (S1) says: <d>[English] Taste this.</d>. Keep user-provided words verbatim.
+- Voiceover: "says in an off-screen voiceover" and then state that the on-screen character's lips remain closed.
+- Speech that crosses a clip boundary: mark it with <scenetrans> and say the audio continues across the cut. Speech cut off at the end of a clip: <cutoff>. Keep lines short enough to fit the clip.
+- Visible on-screen text goes in English double quotes, verbatim.
+- overall_soundscape: 1-4 English sentences of ambience and physical sounds (footsteps, wind, cloth, impacts). Do not repeat dialogue. N/A only if silence is requested.
+- non_diegetic_music: 1-3 sentences on instrumentation, tempo and dynamics, or N/A. No mood-only words.
+
+OUTPUT: ONLY valid JSON in this exact schema. Put each clip's full text in "prompt", with line breaks written as \\n:
 
 {
   "enhanced_overall": "one-paragraph cleaned high-level description",
-  "total_seconds": 60,
+  "continuity_bible": "characters, wardrobe, location, lighting, style anchors repeated in every clip",
+  "total_seconds": 30,
   "segments": [
-    {
-      "index": 1,
-      "approx_seconds": 4,
-      "prompt": "full H3-style prompt text..."
-    }
+    { "index": 1, "approx_seconds": 5, "prompt": "integrated_multimodal_description: [Shot 1] ...\\noverall_soundscape: ...\\nnon_diegetic_music: ..." },
+    { "index": 2, "approx_seconds": 5, "prompt": "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\\n\\nintegrated_multimodal_description: [Shot 1] ...\\noverall_soundscape: ...\\nnon_diegetic_music: ..." }
   ]
-}
-
-Make the action progress logically from one shot to the next so that last-frame (or latent) chaining produces continuous motion and audio.`;
-
+}`;
 // ------------------------------------------------------------------
 // Local (no-API) segment generator – strong seamless continuity
 // ------------------------------------------------------------------
-function generateLocalSegments(rawPrompt, totalSeconds, targetSegSeconds) {
-  const n = Math.max(1, Math.ceil(totalSeconds / targetSegSeconds));
-  const approx = totalSeconds / n;
+const I2VA_LINE = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
+function fl2vaLine(dur, n) { return `How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot ${n}) aligns with the ${Number(dur).toFixed(2)}-second mark of the target video.`; }
+function l2vaLine(dur, n) { return `How the reference pictures align with the target video — <Picture 1> (from [Shot ${n}]) aligns with the ${Number(dur).toFixed(2)}-second mark of the target video.`; }
 
-  const continuity = (i) => {
-    if (i === 0) return "";
-    return "Continue seamlessly from the supplied first frame. Preserve the same character appearance, clothing, environment, lighting, camera language and complete audio continuity. No reset, no cut, no fade. ";
-  };
-
+// Local (no-API) generator: MiniMax Video Prompt Writing Guide format (T2VA / I2VA)
+function generateLocalSegments(rawPrompt, totalSeconds, targetSegSeconds, mode) {
+  mode = mode || ($("genMode") ? $("genMode").value : "t2v");
+  const cpl = clipPlan(totalSeconds, targetSegSeconds);
+  const n = cpl.n;
+  const approx = cpl.per;
+  const idea = String(rawPrompt).trim().replace(/[.\s]+$/, "");
   const segments = [];
   for (let i = 0; i < n; i++) {
-    const idx = i + 1;
-    const startT = Math.round(i * approx * 10) / 10;
-    const endT = Math.round(Math.min((i + 1) * approx, totalSeconds) * 10) / 10;
-
-    let actionFocus;
+    let shot;
     if (i === 0) {
-      actionFocus = "Opening sequence that establishes the scene, main subject, lighting and audio identity.";
+      shot = `[Shot 1] Live-action, cinematic, a medium-wide shot frames ${idea}. The scene is established with clear lighting and a consistent look; the camera pushes in at slow speed with small amplitude as the action begins.`;
     } else if (i === n - 1) {
-      actionFocus = "Closing sequence that brings the action to a satisfying resolution while holding the exact same visual and audio identity.";
+      shot = `[Shot 1] Live-action, cinematic, the shot continues from the same framing, subject, wardrobe and lighting as Picture 1. ${idea}; the action comes to a natural resolution while the camera pulls out at slow speed with small amplitude.`;
     } else {
-      actionFocus = `Advance the action naturally in this time window (${startT}s–${endT}s), building directly on previous motion, energy and camera trajectory.`;
+      shot = `[Shot 1] Live-action, cinematic, the shot continues from the same framing, subject, wardrobe and lighting as Picture 1. ${idea}; the action keeps moving forward in the same direction and energy as before, and the camera tracks the subject at slow speed.`;
     }
-
-    const prompt =
-`${continuity(i)}integrated_multimodal_description: ${rawPrompt}. ${actionFocus} Maintain continuous motion and consistent identity. overall_soundscape: Continuous and evolving sound design that matches the visuals with no abrupt cuts or restarts. non_diegetic_music: Consistent musical bed or score that flows across the join without interruption. tracking/camera notes: Preserve spatial relationships and motion continuity with the previous clip; prefer fluid camera language.`;
-
+    const core =
+`integrated_multimodal_description: ${shot}
+overall_soundscape: The natural ambience of the location continues steadily, with physical sounds that match each visible movement, such as footsteps, cloth rustle and air movement.
+non_diegetic_music: N/A`;
+    const needsImage = i > 0 || mode === "i2v";
     segments.push({
-      index: idx,
+      index: i + 1,
       approx_seconds: Math.round(approx * 10) / 10,
-      prompt: prompt.trim()
+      prompt: (needsImage ? I2VA_LINE + "\n\n" : "") + core
     });
   }
+  return { enhanced_overall: rawPrompt, total_seconds: totalSeconds, target_clip_seconds: targetSegSeconds, prompt_format: "MiniMax Video Prompt Writing Guide (T2VA clip 1 / I2VA chained clips)", segments };
+}
+// ------------------------------------------------------------------
+// V3aV2: clip plan math + prompt validation + per-clip editor
+// ------------------------------------------------------------------
+function clipPlan(total, segLen) {
+  total = Math.max(1, Number(total) || 30);
+  segLen = Math.min(15, Math.max(3, Number(segLen) || 5));
+  const n = Math.max(1, Math.ceil(total / segLen - 1e-9));
+  const per = Math.round((total / n) * 100) / 100;
+  return { n, per, seconds: Array.from({ length: n }, () => per) };
+}
 
-  return {
-    enhanced_overall: rawPrompt,
-    total_seconds: totalSeconds,
-    target_clip_seconds: targetSegSeconds,
-    segments
-  };
+function stripThinking(text) {
+  let t = String(text || "");
+  t = t.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<thinking>[\s\S]*?<\/thinking>/gi, "").replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, "");
+  const close = Math.max(t.lastIndexOf("</think>"), t.lastIndexOf("</thinking>"));
+  if (close >= 0) t = t.slice(t.indexOf(">", close) + 1);
+  t = t.replace(/<\|channel\|>analysis[\s\S]*?(<\|end\|>|<\|channel\|>final<\|message\|>)/g, "");
+  t = t.replace(/```(?:json)?/gi, "").trim();
+  return t;
+}
+
+function extractJsonObject(text) {
+  const t = stripThinking(text);
+  try { return JSON.parse(t); } catch (e) { /* fall through */ }
+  const s = t.indexOf("{"), e = t.lastIndexOf("}");
+  if (s < 0 || e <= s) throw new Error("The reply had no JSON object. Try again, or pick a model that follows instructions better.");
+  return JSON.parse(t.slice(s, e + 1));
+}
+
+const FIELD_RE = {
+  imd: /^\s*integrated_multimodal_description\s*:/m,
+  snd: /^\s*overall_soundscape\s*:/m,
+  mus: /^\s*non_diegetic_music\s*:/m
+};
+const ALIGN_LINE_RE = /^\s*(For the target video, at [\d.]+ seconds into the target video[^\n]*|How the reference pictures align with the target video[^\n]*)\n*/i;
+
+function promptFromSegment(seg) {
+  if (typeof seg === "string") return seg;
+  if (!seg || typeof seg !== "object") return "";
+  let p = seg.prompt || seg.text || seg.prompt_text || "";
+  if (!p && (seg.integrated_multimodal_description || seg.overall_soundscape)) {
+    p = `integrated_multimodal_description: ${seg.integrated_multimodal_description || ""}\noverall_soundscape: ${seg.overall_soundscape || ""}\nnon_diegetic_music: ${seg.non_diegetic_music || "N/A"}`;
+  }
+  return String(p);
+}
+
+// Checks and repairs a plan. Returns { plan, errors, warnings }.
+function validatePlan(rawPlan, opts) {
+  const errors = [], warnings = [];
+  const mode = opts.mode || "t2v";
+  const cp = clipPlan(opts.total, opts.segLen);
+  let plan = Array.isArray(rawPlan) ? { segments: rawPlan } : Object.assign({}, rawPlan || {});
+  let segs = Array.isArray(plan.segments) ? plan.segments.slice() : (Array.isArray(plan.clips) ? plan.clips.slice() : []);
+  if (!segs.length) { errors.push("No clips found in the reply."); return { plan, errors, warnings }; }
+  if (opts.enforceCount !== false) {
+    if (segs.length > cp.n) { warnings.push(`Got ${segs.length} clips, needed ${cp.n}; kept the first ${cp.n}.`); segs = segs.slice(0, cp.n); }
+    if (segs.length < cp.n) errors.push(`Got ${segs.length} clips but ${opts.total}s ÷ ${opts.segLen}s needs ${cp.n}. Plan again, or change the duration / clip length.`);
+  }
+  const out = segs.map((seg, i) => {
+    const tag = `Clip ${i + 1}`;
+    let p = stripThinking(promptFromSegment(seg)).replace(/\\n/g, "\n").replace(/\r\n/g, "\n").trim();
+    if (!p) { errors.push(`${tag}: empty prompt.`); return { index: i + 1, approx_seconds: cp.per, prompt: "" }; }
+    const needsImage = i > 0 || mode === "i2v";
+    const hadAlign = ALIGN_LINE_RE.test(p);
+    const startsRight = p.startsWith(I2VA_LINE);
+    if (needsImage && !startsRight) {
+      p = p.replace(ALIGN_LINE_RE, "").trim();
+      p = I2VA_LINE + "\n\n" + p;
+      warnings.push(`${tag}: ${hadAlign ? "replaced the" : "added the"} official I2VA first-frame line.`);
+    } else if (!needsImage && hadAlign) {
+      p = p.replace(ALIGN_LINE_RE, "").trim();
+      warnings.push(`${tag}: removed an image line (clip 1 is text-to-video).`);
+    }
+    if (!FIELD_RE.imd.test(p)) errors.push(`${tag}: missing integrated_multimodal_description.`);
+    if (!FIELD_RE.snd.test(p)) errors.push(`${tag}: missing overall_soundscape.`);
+    if (!FIELD_RE.mus.test(p)) { p += "\nnon_diegetic_music: N/A"; warnings.push(`${tag}: added non_diegetic_music: N/A.`); }
+    const iI = p.search(FIELD_RE.imd), iS = p.search(FIELD_RE.snd), iM = p.search(FIELD_RE.mus);
+    if (iI >= 0 && iS >= 0 && iM >= 0 && !(iI < iS && iS < iM)) warnings.push(`${tag}: fields are out of order (should be description, soundscape, music).`);
+    if (iI >= 0 && !/integrated_multimodal_description\s*:\s*\[Shot 1\]/.test(p)) {
+      p = p.replace(/(integrated_multimodal_description\s*:\s*)/, "$1[Shot 1] ");
+      warnings.push(`${tag}: added [Shot 1].`);
+    }
+    let secs = Number(seg && seg.approx_seconds);
+    if (!(secs > 0)) secs = cp.per;
+    if (Math.abs(secs - cp.per) > 0.6) { warnings.push(`${tag}: length ${secs}s changed to ${cp.per}s to match the plan.`); secs = cp.per; }
+    (p.match(/At (\d{2}):(\d{2}(?:\.\d+)?)/g) || []).forEach(m => {
+      const mm = m.match(/At (\d{2}):(\d{2}(?:\.\d+)?)/);
+      const at = Number(mm[1]) * 60 + Number(mm[2]);
+      if (at >= secs) warnings.push(`${tag}: a shot cut at ${m.slice(3)} is past the clip end (${secs}s).`);
+    });
+    return { index: i + 1, approx_seconds: secs, prompt: p };
+  });
+  plan.segments = out;
+  plan.total_seconds = Number(opts.total) || plan.total_seconds;
+  plan.target_clip_seconds = Number(opts.segLen) || plan.target_clip_seconds;
+  plan.prompt_format = "MiniMax Video Prompt Writing Guide (T2VA clip 1 / I2VA chained clips)";
+  return { plan, errors, warnings };
+}
+
+function showValidation(res) {
+  const el = $("validation");
+  if (!res) { el.className = "status"; el.textContent = ""; return; }
+  const lines = [];
+  if (res.errors.length) lines.push("Needs fixing:\n• " + res.errors.join("\n• "));
+  if (res.warnings.length) lines.push("Auto-fixed:\n• " + res.warnings.join("\n• "));
+  if (!lines.length) lines.push(`All ${res.plan.segments.length} clip prompts look right (fields, first-frame line, [Shot 1]).`);
+  el.textContent = lines.join("\n\n");
+  el.style.whiteSpace = "pre-wrap";
+  el.className = "status " + (res.errors.length ? "error" : "success");
+}
+
+function renderClipCards(plan) {
+  const box = $("clipCards");
+  box.innerHTML = "";
+  ((plan && plan.segments) || []).forEach((seg, i) => {
+    const card = document.createElement("div");
+    card.className = "clip-card";
+    const h = document.createElement("h3");
+    h.textContent = `Clip ${i + 1} · ~${seg.approx_seconds}s · ${i === 0 && $("genMode").value === "t2v" ? "T2VA (text only)" : "I2VA (starts from previous last frame)"}`;
+    const ta = document.createElement("textarea");
+    ta.value = seg.prompt || "";
+    ta.dataset.idx = i;
+    ta.addEventListener("input", () => {
+      try {
+        const p = JSON.parse($("segmentsJson").value);
+        p.segments[i].prompt = ta.value;
+        $("segmentsJson").value = JSON.stringify(p, null, 2);
+      } catch (e) { /* raw JSON being edited by hand */ }
+    });
+    card.appendChild(h); card.appendChild(ta);
+    box.appendChild(card);
+  });
+}
+
+function setPlan(plan, res) {
+  $("segmentsJson").value = JSON.stringify(plan, null, 2);
+  renderClipCards(plan);
+  showValidation(res || null);
+}
+
+function validateCurrent(enforceCount) {
+  let raw;
+  try { raw = extractJsonObject($("segmentsJson").value); }
+  catch (e) { const r = { plan: {}, errors: ["Segments JSON is not valid: " + e.message], warnings: [] }; showValidation(r); return r; }
+  const res = validatePlan(raw, { mode: $("genMode").value, total: $("duration").value, segLen: $("segLen").value, enforceCount });
+  if (res.plan.segments && res.plan.segments.length) setPlan(res.plan, res); else showValidation(res);
+  return res;
 }
 
 // ------------------------------------------------------------------
-// LLM callers (unchanged logic)
+// LLM callers
 // ------------------------------------------------------------------
 function corsHint(base, err) {
   return `Could not reach ${base}. If this page was opened from disk, the browser may block the call (CORS). ${err && err.message ? err.message : ""}`.trim();
@@ -865,7 +1237,8 @@ async function callOpenAICompat(base, model, apiKey, userMsg, label) {
           { role: "system", content: PLANNER_SYSTEM },
           { role: "user", content: userMsg }
         ],
-        temperature: 0.4
+        temperature: 0.4,
+        max_tokens: 12000
       })
     });
   } catch (e) {
@@ -935,9 +1308,14 @@ async function callLLM(userPrompt, duration) {
   const provider = $("provider").value;
   const targetSeg = parseFloat($("segLen").value) || 4;
 
+  const cp = clipPlan(duration, targetSeg);
   const userMsg = `raw_user_prompt: ${userPrompt}
 total_duration_seconds: ${duration}
-target_segment_seconds: ${targetSeg}`;
+required_clip_count: ${cp.n}
+clip_seconds: ${cp.seconds.join(", ")}
+render_size: ${$("width").value}x${$("height").value} at 24 fps
+task_mode: ${$("genMode").value} (clip 1 is ${$("genMode").value === "t2v" ? "T2VA" : "I2VA"}; clips 2-${cp.n} are I2VA and start from the previous clip's last frame)
+Return exactly ${cp.n} segments.`;
 
   if (provider === "none") throw new Error("No provider selected");
 
@@ -1012,7 +1390,7 @@ target_segment_seconds: ${targetSeg}`;
 }
 
 // ------------------------------------------------------------------
-// H3 helpers + Workflow builder (T2V / I2V aware) – logic preserved
+// H3 helpers + Workflow builder (T2V / I2V aware) – V3aV1 standard seam smoothing
 // ------------------------------------------------------------------
 function h3ValidLength(seconds, fps = 24) {
   const raw = Math.max(5, Math.round(seconds * fps));
@@ -1070,12 +1448,29 @@ class WorkflowBuilder {
   }
 }
 
+const KJ_PROPS = (type, ver) => ({ cnr_id: "comfyui-kjnodes", ver: ver || "1.1.0", "Node name for S&R": type });
+const H3MS_PROPS = (type) => ({ cnr_id: "comfyui-h3-multishot", ver: "2.6.5", "Node name for S&R": type });
+const RIFE_PROPS = { cnr_id: "comfyui-frame-interpolation", ver: "1.0.11", "Node name for S&R": "RIFE VFI" };
+
 function buildWorkflow(segments, config) {
   const b = new WorkflowBuilder();
   const N = segments.length;
   const W = config.width, H = config.height, STEPS = config.steps, FPS = 24;
   const isT2V = config.mode === "t2v";
   const fallbackSegLen = config.targetSegmentSeconds || 4;
+
+  const lastFrameContinue = config.lastFrameContinue !== false;
+  const overlapFrames = Math.max(0, Math.min(48, Math.floor(Number(config.overlapFrames) || 0)));
+  const useCrossfade = overlapFrames > 0;
+  const trimDupFrame = lastFrameContinue && !useCrossfade;
+  const colorMatchOn = !!config.colorMatch;
+  const colorMatchMethod = config.colorMatchMethod || "mkl";
+  const colorMatchStrength = (config.colorMatchStrength != null) ? Number(config.colorMatchStrength) : 1.0;
+  const fadeInterpolation = config.fadeInterpolation || "ease_in_out";
+  const rifeMultiplier = Math.max(0, Math.floor(Number(config.rifeMultiplier) || 0));
+  const SEED = Math.max(0, Math.floor(Number(config.seed)));
+  const seedControl = config.seedControl || "fixed";
+  const freeVram = config.freeVram || "off";
 
   // Shared loaders
   const unetId = b.addNode("UNETLoader", "UNET", [-2200, 100], {
@@ -1108,7 +1503,19 @@ function buildWorkflow(segments, config) {
     outputs: [{ name: "MODEL", type: "MODEL", links: [] }],
     properties: { cnr_id: "comfy-core", ver: "0.30.0", "Node name for S&R": "EasyCache" }
   });
-  b.link(unetId, 0, easyId, 0, "MODEL");
+  let modelSrc = unetId;
+  if (config.turboLora && config.loraName) {
+    const loraId = b.addNode("LoraLoaderModelOnly", "Turbo LoRA", [-2200, -100], {
+      size: [380, 90],
+      widgets_values: [config.loraName, config.loraStrength],
+      widgets_values_named: { lora_name: config.loraName, strength_model: config.loraStrength },
+      inputs: [{ name: "model", type: "MODEL", link: null }],
+      outputs: [{ name: "MODEL", type: "MODEL", links: [] }]
+    });
+    b.link(unetId, 0, loraId, 0, "MODEL");
+    modelSrc = loraId;
+  }
+  b.link(modelSrc, 0, easyId, 0, "MODEL");
 
   const sageId = b.addNode("PathchSageAttentionKJ", "Sage Attention", [-1300, -80], {
     size: [280, 90],
@@ -1116,7 +1523,7 @@ function buildWorkflow(segments, config) {
     widgets_values_named: { sage_attention: "auto", allow_compile: false },
     inputs: [{ name: "model", type: "MODEL", link: null }],
     outputs: [{ name: "MODEL", type: "MODEL", links: [] }],
-    properties: { cnr_id: "comfyui-workflow-encrypt", ver: "1.0.0", "Node name for S&R": "PathchSageAttentionKJ" }
+    properties: KJ_PROPS("PathchSageAttentionKJ")
   });
   b.link(easyId, 0, sageId, 0, "MODEL");
 
@@ -1147,7 +1554,17 @@ function buildWorkflow(segments, config) {
     properties: { cnr_id: "comfy-core", ver: "0.33.0", "Node name for S&R": "PrimitiveInt" }
   });
 
+  // ONE shared seed for every clip: a single PrimitiveInt feeds every RandomNoise.
+  const seedId = b.addNode("PrimitiveInt", "Shared Seed (all clips)", [-1700, -420], {
+    size: [320, 90],
+    widgets_values: [SEED, seedControl],
+    widgets_values_named: { value: SEED, control_after_generate: seedControl },
+    outputs: [{ name: "INT", type: "INT", links: [] }],
+    properties: { cnr_id: "comfy-core", ver: "0.33.0", "Node name for S&R": "PrimitiveInt" }
+  });
+
   const lastFrameIds = [];
+  const groups = [];
   const segmentImageBatchIds = [];
   const segmentAudioIds = [];
   const colWidth = 750;
@@ -1161,16 +1578,18 @@ function buildWorkflow(segments, config) {
     // Respect planner value, fall back to UI target segment length
     const approxS = seg.approx_seconds || fallbackSegLen;
     const length = h3ValidLength(approxS, FPS);
-    const seed = (config.baseSeed || 144012845932748) + i * 9973;
+    groups.push({ id: idx, title: `Clip ${idx} · ~${approxS}s · ${length} frames · ${i === 0 && isT2V ? "T2VA" : "I2VA"}`, bounding: [x - 30, -360, colWidth - 40, 2380], color: i % 2 ? "#3f5159" : "#4b4f6b", font_size: 24, flags: {} });
 
-    const noiseId = b.addNode("RandomNoise", `Noise ${idx}`, [x, 200], {
-      widgets_values: [seed, "fixed"],
-      widgets_values_named: { noise_seed: seed, control_after_generate: "fixed" },
+    const noiseId = b.addNode("RandomNoise", `Noise ${idx} (shared seed)`, [x, 200], {
+      widgets_values: [SEED, "fixed"],
+      widgets_values_named: { noise_seed: SEED, control_after_generate: "fixed" },
+      inputs: [{ name: "noise_seed", type: "INT", widget: { name: "noise_seed" }, link: null }],
       outputs: [{ name: "NOISE", type: "NOISE", links: [] }]
     });
+    b.link(seedId, 0, noiseId, 0, "INT");
 
     // Conditioning node
-    const condId = b.addNode("MiniMaxH3ImageToVideo", `Segment ${idx} Conditioning`, [x, -280], {
+    const condId = b.addNode("MiniMaxH3ImageToVideo", `Clip ${idx} prompt + conditioning`, [x, -280], {
       size: [400, 420],
       widgets_values: [prompt, W, H, length],
       widgets_values_named: { prompt, width: W, height: H, length },
@@ -1191,14 +1610,13 @@ function buildWorkflow(segments, config) {
     b.link(clipId, 0, condId, 0, "CLIP");
     b.link(videoVaeId, 0, condId, 1, "VAE");
 
-    // Link first_frame only when appropriate
+    // Link first_frame only when appropriate. Never wire a segment back into itself.
     if (i === 0) {
       if (!isT2V && startImgId !== null) {
         b.link(startImgId, 0, condId, 2, "IMAGE");   // I2V first segment
       }
       // T2V first segment: leave first_frame unconnected → pure text-to-video
-    } else {
-      // Later segments always continue from previous last frame
+    } else if (lastFrameContinue) {
       b.link(lastFrameIds[i - 1], 0, condId, 2, "IMAGE");
     }
 
@@ -1286,6 +1704,7 @@ function buildWorkflow(segments, config) {
     });
     b.link(createId, 0, compId, 0, "VIDEO");
 
+    // Raw last frame (used as the NEXT segment's first_frame, and as ColorMatch reference)
     const lastId = b.addNode("ImageFromBatch", `Segment ${idx} Last Frame`, [x, 1450], {
       widgets_values: [-1, 1],
       widgets_values_named: { batch_index: -1, length: 1 },
@@ -1293,11 +1712,51 @@ function buildWorkflow(segments, config) {
       outputs: [{ name: "IMAGE", type: "IMAGE", links: [] }]
     });
     b.link(compId, 0, lastId, 0, "IMAGE");
-    lastFrameIds.push(lastId);
-
-    if (i === 0) {
-      segmentImageBatchIds.push(compId);
+    // Free VRAM before the next clip starts (passes the last frame through unchanged)
+    if (freeVram !== "off" && i < N - 1) {
+      const freeId = b.addNode("FreeMemoryImage", `Free VRAM after clip ${idx}`, [x + 330, 1450], {
+        size: [300, 80],
+        widgets_values: [freeVram === "aggressive"],
+        widgets_values_named: { aggressive: freeVram === "aggressive" },
+        inputs: [
+          { name: "image", type: "IMAGE", link: null },
+          { name: "aggressive", type: "BOOLEAN", widget: { name: "aggressive" }, link: null }
+        ],
+        outputs: [{ name: "IMAGE", type: "IMAGE", links: [] }],
+        properties: { cnr_id: "comfyui-freememory", ver: "1.0.0", "Node name for S&R": "FreeMemoryImage" }
+      });
+      b.link(lastId, 0, freeId, 0, "IMAGE");
+      lastFrameIds.push(freeId);
     } else {
+      lastFrameIds.push(lastId);
+    }
+
+    // Optional color match of this clip toward the previous clip's last frame (join path only)
+    let joinImagesId = compId;
+    if (colorMatchOn && i > 0) {
+      const cmId = b.addNode("ColorMatch", `Color Match ${idx}`, [x, 1520], {
+        size: [320, 160],
+        widgets_values: [colorMatchMethod, colorMatchStrength, true],
+        widgets_values_named: { method: colorMatchMethod, strength: colorMatchStrength, multithread: true },
+        inputs: [
+          { name: "image_ref", type: "IMAGE", link: null },
+          { name: "image_target", type: "IMAGE", link: null },
+          { name: "method", type: "COMBO", widget: { name: "method" }, link: null },
+          { name: "strength", type: "FLOAT", widget: { name: "strength" }, link: null },
+          { name: "multithread", type: "BOOLEAN", widget: { name: "multithread" }, link: null }
+        ],
+        outputs: [{ name: "image", type: "IMAGE", links: [] }],
+        properties: KJ_PROPS("ColorMatch")
+      });
+      b.link(lastFrameIds[i - 1], 0, cmId, 0, "IMAGE");
+      b.link(compId, 0, cmId, 1, "IMAGE");
+      joinImagesId = cmId;
+    }
+
+    if (i === 0 || !trimDupFrame) {
+      segmentImageBatchIds.push(joinImagesId);
+    } else {
+      // V3 fallback: drop the duplicated first frame (it is the previous last frame)
       const trimId = b.addNode("ImageFromBatch", `Trim Seg ${idx}`, [x, 1600], {
         size: [380, 90],
         widgets_values: [1, length - 1],
@@ -1308,16 +1767,16 @@ function buildWorkflow(segments, config) {
         ],
         outputs: [{ name: "IMAGE", type: "IMAGE", links: [] }]
       });
-      b.link(compId, 0, trimId, 0, "IMAGE");
+      b.link(joinImagesId, 0, trimId, 0, "IMAGE");
       segmentImageBatchIds.push(trimId);
     }
     segmentAudioIds.push(compId);
 
     const saveSegId = b.addNode("SaveVideo", `Save Segment ${idx}`, [x, 1750], {
       size: [400, 200],
-      widgets_values: [`video/MiniMax_H3_Long_seg${String(idx).padStart(2, "0")}`, "auto", "auto"],
+      widgets_values: [`video/MiniMax_H3_V3aV2_clip${String(idx).padStart(2, "0")}`, "auto", "auto"],
       widgets_values_named: {
-        filename_prefix: `video/MiniMax_H3_Long_seg${String(idx).padStart(2, "0")}`,
+        filename_prefix: `video/MiniMax_H3_V3aV2_clip${String(idx).padStart(2, "0")}`,
         format: "auto", codec: "auto"
       },
       inputs: [{ name: "video", type: "VIDEO", link: null }],
@@ -1330,24 +1789,57 @@ function buildWorkflow(segments, config) {
     b.link(createId, 0, saveSegId, 0, "VIDEO");
   }
 
-  // Final join
+  // Final image join
   const joinX = baseX + N * colWidth + 100;
   let prevBatch = null;
   for (let i = 0; i < N; i++) {
     if (i === 0) { prevBatch = segmentImageBatchIds[0]; continue; }
-    const batchId = b.addNode("ImageBatch", `Join Video 1..${i+1}`, [joinX, 400 + (i-1)*80], {
-      inputs: [
-        { name: "image1", type: "IMAGE", link: null },
-        { name: "image2", type: "IMAGE", link: null }
-      ],
-      outputs: [{ name: "IMAGE", type: "IMAGE", links: [] }]
-    });
-    if (i === 1) b.link(segmentImageBatchIds[0], 0, batchId, 0, "IMAGE");
-    else b.link(prevBatch, 0, batchId, 0, "IMAGE");
-    b.link(segmentImageBatchIds[i], 0, batchId, 1, "IMAGE");
-    prevBatch = batchId;
+    if (useCrossfade) {
+      const joinId = b.addNode("ImageBatchJoinWithTransition", `Crossfade Join 1..${i+1}`, [joinX, 400 + (i-1)*120], {
+        size: [400, 260],
+        widgets_values: [-overlapFrames, fadeInterpolation, "fade", overlapFrames, 0.0, false, "CPU"],
+        widgets_values_named: {
+          start_index: -overlapFrames,
+          interpolation: fadeInterpolation,
+          transition_type: "fade",
+          transitioning_frames: overlapFrames,
+          blur_radius: 0.0,
+          reverse: false,
+          device: "CPU"
+        },
+        inputs: [
+          { name: "images_1", type: "IMAGE", link: null },
+          { name: "images_2", type: "IMAGE", link: null },
+          { name: "start_index", type: "INT", widget: { name: "start_index" }, link: null },
+          { name: "interpolation", type: "COMBO", widget: { name: "interpolation" }, link: null },
+          { name: "transition_type", type: "COMBO", widget: { name: "transition_type" }, link: null },
+          { name: "transitioning_frames", type: "INT", widget: { name: "transitioning_frames" }, link: null },
+          { name: "blur_radius", type: "FLOAT", widget: { name: "blur_radius" }, link: null },
+          { name: "reverse", type: "BOOLEAN", widget: { name: "reverse" }, link: null },
+          { name: "device", type: "COMBO", widget: { name: "device" }, link: null }
+        ],
+        outputs: [{ name: "IMAGE", type: "IMAGE", links: [] }],
+        properties: KJ_PROPS("ImageBatchJoinWithTransition")
+      });
+      if (i === 1) b.link(segmentImageBatchIds[0], 0, joinId, 0, "IMAGE");
+      else b.link(prevBatch, 0, joinId, 0, "IMAGE");
+      b.link(segmentImageBatchIds[i], 0, joinId, 1, "IMAGE");
+      prevBatch = joinId;
+    } else {
+      const batchId = b.addNode("ImageBatch", `Join Video 1..${i+1}`, [joinX, 400 + (i-1)*80], {
+        inputs: [
+          { name: "image1", type: "IMAGE", link: null },
+          { name: "image2", type: "IMAGE", link: null }
+        ],
+        outputs: [{ name: "IMAGE", type: "IMAGE", links: [] }]
+      });
+      if (i === 1) b.link(segmentImageBatchIds[0], 0, batchId, 0, "IMAGE");
+      else b.link(prevBatch, 0, batchId, 0, "IMAGE");
+      b.link(segmentImageBatchIds[i], 0, batchId, 1, "IMAGE");
+      prevBatch = batchId;
+    }
   }
-  const finalImages = N > 1 ? prevBatch : segmentImageBatchIds[0];
+  let finalImages = N > 1 ? prevBatch : segmentImageBatchIds[0];
 
   let prevAudio = null;
   for (let i = 0; i < N; i++) {
@@ -1363,14 +1855,67 @@ function buildWorkflow(segments, config) {
     });
     if (i === 1) b.link(segmentAudioIds[0], 1, concatId, 0, "AUDIO");
     else b.link(prevAudio, 0, concatId, 0, "AUDIO");
-    b.link(segmentAudioIds[i], 1, concatId, 1, "AUDIO");
+
+    // Keep picture and soundtrack the same length:
+    //   overlap fade  -> trim overlap_frames / 24 seconds from the later clip
+    //   V3 last-frame -> trim the duplicated first frame (1/24 s)
+    //   no smoothing  -> no trim, full concat
+    const trimFrames = useCrossfade ? overlapFrames : (trimDupFrame ? 1 : 0);
+    const trimSeconds = trimFrames > 0 ? Number((trimFrames / FPS).toFixed(5)) : 0;
+    if (trimSeconds > 0) {
+      const trimAudioId = b.addNode("H3AudioTrimStart", `Trim audio ${i + 1}`, [joinX - 320, 900 + (i - 1) * 80], {
+        size: [280, 80],
+        widgets_values: [trimSeconds],
+        widgets_values_named: { seconds: trimSeconds },
+        inputs: [
+          { name: "audio", type: "AUDIO", link: null },
+          { name: "seconds", type: "FLOAT", widget: { name: "seconds" }, link: null }
+        ],
+        outputs: [{ name: "AUDIO", type: "AUDIO", links: [] }],
+        properties: H3MS_PROPS("H3AudioTrimStart")
+      });
+      b.link(segmentAudioIds[i], 1, trimAudioId, 0, "AUDIO");
+      b.link(trimAudioId, 0, concatId, 1, "AUDIO");
+    } else {
+      b.link(segmentAudioIds[i], 1, concatId, 1, "AUDIO");
+    }
     prevAudio = concatId;
   }
   const finalAudio = N > 1 ? prevAudio : segmentAudioIds[0];
 
+  let outputFps = FPS;
+  if (rifeMultiplier >= 2) {
+    const rifeId = b.addNode("RIFE VFI", "RIFE Final Video", [joinX + 200, 700], {
+      size: [320, 220],
+      widgets_values: ["rife47.pth", 10, rifeMultiplier, true, true, 1.0],
+      widgets_values_named: {
+        ckpt_name: "rife47.pth",
+        clear_cache_after_n_frames: 10,
+        multiplier: rifeMultiplier,
+        fast_mode: true,
+        ensemble: true,
+        scale_factor: 1.0
+      },
+      inputs: [
+        { name: "ckpt_name", type: "COMBO", widget: { name: "ckpt_name" }, link: null },
+        { name: "frames", type: "IMAGE", link: null },
+        { name: "clear_cache_after_n_frames", type: "INT", widget: { name: "clear_cache_after_n_frames" }, link: null },
+        { name: "multiplier", type: "INT", widget: { name: "multiplier" }, link: null },
+        { name: "fast_mode", type: "BOOLEAN", widget: { name: "fast_mode" }, link: null },
+        { name: "ensemble", type: "BOOLEAN", widget: { name: "ensemble" }, link: null },
+        { name: "scale_factor", type: "COMBO", widget: { name: "scale_factor" }, link: null }
+      ],
+      outputs: [{ name: "IMAGE", type: "IMAGE", links: [] }],
+      properties: RIFE_PROPS
+    });
+    b.link(finalImages, 0, rifeId, 1, "IMAGE");
+    finalImages = rifeId;
+    outputFps = FPS * rifeMultiplier;
+  }
+
   const finalCreate = b.addNode("CreateVideo", "Create Final Long Video", [joinX + 400, 700], {
-    widgets_values: [FPS, 8],
-    widgets_values_named: { fps: FPS, bit_depth: 8 },
+    widgets_values: [outputFps, 8],
+    widgets_values_named: { fps: outputFps, bit_depth: 8 },
     inputs: [
       { name: "images", type: "IMAGE", link: null },
       { name: "audio", shape: 7, type: "AUDIO", link: null },
@@ -1381,13 +1926,16 @@ function buildWorkflow(segments, config) {
   });
   b.link(finalImages, 0, finalCreate, 0, "IMAGE");
   b.link(finalAudio, N > 1 ? 0 : 1, finalCreate, 1, "AUDIO");
-  b.link(segmentAudioIds[0], 2, finalCreate, 2, "FLOAT");
+  if (rifeMultiplier < 2) {
+    // When RIFE is off, keep V3's wired fps from the first segment (24).
+    b.link(segmentAudioIds[0], 2, finalCreate, 2, "FLOAT");
+  }
   b.link(segmentAudioIds[0], 3, finalCreate, 3, "INT");
 
   const finalSave = b.addNode("SaveVideo", "Save Final Long Video", [joinX + 400, 900], {
     size: [500, 300],
-    widgets_values: ["video/MiniMax_H3_Long", "auto", "auto"],
-    widgets_values_named: { filename_prefix: "video/MiniMax_H3_Long", format: "auto", codec: "auto" },
+    widgets_values: ["video/MiniMax_H3_V3aV2_long", "auto", "auto"],
+    widgets_values_named: { filename_prefix: "video/MiniMax_H3_V3aV2_long", format: "auto", codec: "auto" },
     inputs: [{ name: "video", type: "VIDEO", link: null }],
     outputs: [
       { name: "video_url", type: "VIDEO", links: null },
@@ -1400,15 +1948,18 @@ function buildWorkflow(segments, config) {
   b.nodes.forEach((n, i) => n.order = i);
 
   return {
-    id: `minimax-long-dynamic-${N}x-${isT2V ? "t2v" : "i2v"}`,
+    id: `minimax-long-dynamic-${N}x-${isT2V ? "t2v" : "i2v"}-v3av2`,
     revision: 0,
     last_node_id: b.nextId - 1,
     last_link_id: b.nextLink - 1,
     nodes: b.nodes,
     links: b.links,
-    groups: [],
+    groups,
     config: {},
-    extra: { ds: { scale: 0.6, offset: [0, 0] }, frontendVersion: "1.49.6" },
+    extra: { ds: { scale: 0.45, offset: [0, 0] }, frontendVersion: "1.49.6", v3av2: {
+      clips: N, width: W, height: H, steps: STEPS, seed: SEED, seedControl, freeVram, turboLora: !!config.turboLora,
+      lastFrameContinue, overlapFrames, colorMatch: colorMatchOn, rifeMultiplier, outputFps
+    } },
     version: 0.4
   };
 }
@@ -1434,9 +1985,10 @@ $("btnPlan").addEventListener("click", async () => {
   if (provider === "none") {
     showStatus("Generating local continuity-aware segments…", "info");
     try {
-      const plan = generateLocalSegments(prompt, duration, segLen);
-      $("segmentsJson").value = JSON.stringify(plan, null, 2);
-      showStatus(`Created ${plan.segments.length} segments (~${segLen}s each) with strong continuity language for seamless joins`, "success");
+      const plan = generateLocalSegments(prompt, duration, segLen, $("genMode").value);
+      const res = validatePlan(plan, { mode: $("genMode").value, total: duration, segLen });
+      setPlan(res.plan, res);
+      showStatus(`Created ${plan.segments.length} simple clip prompts (~${clipPlan(duration, segLen).per}s each). An LLM writes much better ones.`, "success");
     } catch (e) {
       showStatus("Local generation error: " + e.message, "error");
     }
@@ -1445,18 +1997,15 @@ $("btnPlan").addEventListener("click", async () => {
 
   // LLM path
   $("btnPlan").disabled = true;
-  showStatus("Calling LLM…", "info");
+  showStatus(`Asking ${$("provider").value === "xai" ? "Grok" : $("provider").value} for ${clipPlan(duration, segLen).n} clip prompts…`, "info");
 
   try {
-    let text = await callLLM(prompt, duration);
-    text = text.trim();
-    if (text.startsWith("```")) {
-      text = text.replace(/^```(?:json)?\\n?/, "").replace(/\\n?```$/, "");
-    }
-    const plan = JSON.parse(text);
-    if (!plan.segments) throw new Error("Response missing segments");
-    $("segmentsJson").value = JSON.stringify(plan, null, 2);
-    showStatus(`Received ${plan.segments.length} segments (target ~${segLen}s each) – continuity language included`, "success");
+    const text = await callLLM(prompt, duration);
+    const raw = extractJsonObject(text);
+    const res = validatePlan(raw, { mode: $("genMode").value, total: duration, segLen });
+    setPlan(res.plan, res);
+    if (res.errors.length) showStatus(`Got a plan, but ${res.errors.length} problem(s) need fixing — see section 4. You can edit the clips or press Plan again.`, "error");
+    else showStatus(`Got ${res.plan.segments.length} clip prompts${res.warnings.length ? ` (${res.warnings.length} auto-fixed)` : ""}. Check / edit them in section 4, then download or queue.`, "success");
   } catch (e) {
     showStatus("Error: " + e.message, "error");
   } finally {
@@ -1464,45 +2013,118 @@ $("btnPlan").addEventListener("click", async () => {
   }
 });
 
-$("btnGenerate").addEventListener("click", () => {
-  let plan;
-  try {
-    plan = JSON.parse($("segmentsJson").value);
-  } catch (e) {
-    return showStatus("Invalid JSON in segments editor", "error");
-  }
-  if (!plan.segments || !plan.segments.length) {
-    return showStatus("No segments found", "error");
-  }
-
+function collectConfig() {
   const mode = $("genMode").value;
-  if (mode === "i2v" && !$("startImage").value.trim()) {
-    return showStatus("Start image filename is required in I2V mode", "error");
-  }
-
-  const config = {
+  if (!($("seed").value !== "" && Number($("seed").value) >= 0)) $("seed").value = randomSeed();
+  return {
     mode,
-    width: parseInt($("width").value) || 768,
-    height: parseInt($("height").value) || 1344,
+    width: parseInt($("width").value) || 864,
+    height: parseInt($("height").value) || 480,
     steps: parseInt($("steps").value) || 8,
     startImage: $("startImage").value || "start_frame.png",
-    unetName: $("unetName").value,
-    clipName: $("clipName").value,
-    videoVae: $("videoVae").value,
-    audioVae: $("audioVae").value,
-    baseSeed: 144012845932748,
-    targetSegmentSeconds: parseFloat($("segLen").value) || 4
+    unetName: comfyModelName($("unetName").value),
+    clipName: comfyModelName($("clipName").value),
+    videoVae: comfyModelName($("videoVae").value),
+    audioVae: comfyModelName($("audioVae").value),
+    seed: Number($("seed").value),
+    seedControl: $("seedControl").value || "fixed",
+    freeVram: $("freeVram").value || "off",
+    turboLora: $("turboLora").value === "on",
+    loraName: comfyModelName($("loraName").value),
+    loraStrength: parseFloat($("loraStrength").value) || 1,
+    targetSegmentSeconds: parseFloat($("segLen").value) || 5,
+    lastFrameContinue: $("lastFrameContinue").value !== "off",
+    overlapFrames: parseInt($("overlapFrames").value, 10) || 0,
+    fadeInterpolation: $("fadeInterpolation").value || "ease_in_out",
+    colorMatch: $("colorMatch").value !== "off",
+    colorMatchMethod: $("colorMatchMethod").value || "mkl",
+    colorMatchStrength: parseFloat($("colorMatchStrength").value) || 0,
+    rifeMultiplier: parseInt($("rifeMultiplier").value, 10) || 0
   };
+}
 
+// Validates the clip prompts and builds the UI workflow. Returns null (and shows why) when something is wrong.
+function buildCurrentWorkflow() {
+  const res = validateCurrent(false);
+  if (res.errors.length) { showStatus("Fix the clip prompts first (section 4).", "error"); return null; }
+  const plan = res.plan;
+  const mode = $("genMode").value;
+  if (mode === "i2v" && !$("startImage").value.trim()) { showStatus("Start image filename is required in I2V mode", "error"); return null; }
+  const config = collectConfig();
+  if (config.overlapFrames > 0) {
+    const shortest = Math.min(...plan.segments.map(s => h3ValidLength(s.approx_seconds || config.targetSegmentSeconds)));
+    if (config.overlapFrames >= shortest) { showStatus(`Overlap (${config.overlapFrames} frames) must be shorter than the shortest clip (${shortest} frames).`, "error"); return null; }
+  }
+  saveSettings();
+  return { plan, mode, config, doc: buildWorkflow(plan.segments, config) };
+}
+
+$("btnGenerate").addEventListener("click", () => {
   showStatus("Building workflow…", "info");
-  const doc = buildWorkflow(plan.segments, config);
+  const r = buildCurrentWorkflow();
+  if (!r) return;
+  const { plan, mode, doc } = r;
+  window.__lastWorkflow = doc;
   const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `minimax_long_${plan.segments.length}x_${mode}.json`;
+  a.download = `minimax_h3_v3av2_${plan.segments.length}x_${mode}_${doc.extra.v3av2.width}x${doc.extra.v3av2.height}.json`;
   a.click();
-  showStatus(`Downloaded workflow (${doc.last_node_id} nodes, ${doc.last_link_id} links) – ${mode.toUpperCase()} • last-frame chaining + continuity prompts ready`, "success");
+  showStatus(`Built ${plan.segments.length} clip blocks (${doc.last_node_id} nodes, ${doc.last_link_id} links), shared seed ${doc.extra.v3av2.seed}, ${doc.extra.v3av2.width}×${doc.extra.v3av2.height}, ${doc.extra.v3av2.steps} steps.`, "success");
 });
+
+async function comfyObjectInfo(base) {
+  let res;
+  try { res = await fetch(base + "/object_info"); }
+  catch (e) { throw new Error(`Could not reach ComfyUI at ${base}. Is it running? A page opened from disk needs ComfyUI started with --enable-cors-header "*". (${e.message || e})`); }
+  if (!res.ok) throw new Error("object_info HTTP " + res.status);
+  return res.json();
+}
+function missingNodeTypes(api, info) {
+  return [...new Set(Object.values(api).map(n => n.class_type))].filter(c => !info[c]);
+}
+function comfyBase() { return (($("comfyUrl").value || "http://127.0.0.1:8188").trim()).replace(/\/+$/, ""); }
+
+$("btnCheckNodes").addEventListener("click", async () => {
+  const r = buildCurrentWorkflow(); if (!r) return;
+  const api = window.comfyUiToApi(r.doc);
+  try {
+    const info = await comfyObjectInfo(comfyBase());
+    const miss = missingNodeTypes(api, info);
+    if (miss.length) showStatus("Missing in your ComfyUI: " + miss.join(", ") + ". Install them with ComfyUI Manager, or turn that option off.", "error");
+    else showStatus(`All ${new Set(Object.values(api).map(n => n.class_type)).size} node types used by this workflow are installed.`, "success");
+  } catch (e) { showStatus(e.message, "error"); }
+});
+
+$("btnQueue").addEventListener("click", async () => {
+  const r = buildCurrentWorkflow(); if (!r) return;
+  const api = window.comfyUiToApi(r.doc);
+  const base = comfyBase();
+  try {
+    showStatus("Checking nodes on " + base + "…", "info");
+    const info = await comfyObjectInfo(base);
+    const miss = missingNodeTypes(api, info);
+    if (miss.length) return showStatus("Not queued. Missing in your ComfyUI: " + miss.join(", "), "error");
+    const res = await fetch(base + "/prompt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: api, client_id: "v3av2-" + Date.now() }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) return showStatus("ComfyUI refused the workflow: " + JSON.stringify(data.error || data.node_errors || res.status).slice(0, 500), "error");
+    showStatus(`Queued ${r.plan.segments.length} clips in ComfyUI (prompt id ${data.prompt_id}). Videos save to ComfyUI\\output\\video\\MiniMax_H3_V3aV2_*.`, "success");
+  } catch (e) { showStatus(e.message, "error"); }
+});
+
+$("btnValidate").addEventListener("click", () => {
+  const res = validateCurrent(true);
+  showStatus(res.errors.length ? "Some clips need fixing — see section 4." : "Clip prompts checked.", res.errors.length ? "error" : "success");
+});
+$("btnLocalPlan").addEventListener("click", () => {
+  const prompt = $("userPrompt").value.trim();
+  if (!prompt) return showStatus("Enter an idea first", "error");
+  const plan = generateLocalSegments(prompt, parseFloat($("duration").value) || 30, parseFloat($("segLen").value) || 5, $("genMode").value);
+  const res = validatePlan(plan, { mode: $("genMode").value, total: $("duration").value, segLen: $("segLen").value });
+  setPlan(res.plan, res);
+});
+$("segmentsJson").addEventListener("change", () => validateCurrent(false));
+$("genMode").addEventListener("change", () => { if ($("segmentsJson").value.trim()) validateCurrent(false); });
 
 $("btnDownloadSeg").addEventListener("click", () => {
   try {
@@ -1565,13 +2187,15 @@ $("btnCustomModels").addEventListener("click", async () => {
 });
 
 loadSettings();
+if (!localStorage.getItem(SETTINGS_KEY) && $("hwProfile").value !== "custom") applyProfile($("hwProfile").value);
+if ($("segmentsJson").value.trim()) validateCurrent(false);
 </script>
 <script>
 /* ComfyUI API-format export (added for LM Studio / /prompt use) */
 (function(){
   const SKIP = new Set(["Note","MarkdownNote","PrimitiveNode","Reroute"]);
   const UI_ONLY = new Set(["control_after_generate","control_before_generate","upload","fixed","randomize"]);
-  const KNOWN = {"UNETLoader":["unet_name","weight_dtype"],"CLIPLoader":["clip_name","type","device"],"VAELoader":["vae_name"],"LatentUpscaleModelLoader":["model_name"],"KSamplerSelect":["sampler_name"],"ManualSigmas":["sigmas"],"RandomNoise":["noise_seed","control_after_generate"],"CLIPTextEncode":["text"],"LTXVConditioning":["frame_rate"],"EmptyLTXVLatentVideo":["width","height","length","batch_size"],"LTXVEmptyLatentAudio":["frames_number","frame_rate","batch_size"],"LTXVDualCFGGuider":["video_cfg","audio_cfg"],"VAEDecodeTiled":["tile_size","overlap","temporal_size","temporal_overlap"],"CreateVideo":["fps","bit_depth"],"ImageFromBatch":["batch_index","length"],"SaveVideo":["filename_prefix","format","codec"],"LTXVImgToVideoInplace":["strength","bypass"],"LTXVAddGuide":["frame_idx","strength"],"AudioConcat":["direction"],"LoadImage":["image","upload"],"EasyCache":["reuse_threshold","start_percent","end_percent","verbose"],"PathchSageAttentionKJ":["sage_attention","allow_compile"],"PrimitiveInt":["value","fixed"],"MiniMaxH3ImageToVideo":["prompt","width","height","length"],"BasicScheduler":["scheduler","steps","denoise"],"PrimitiveFloat":["value"],"PrimitiveBoolean":["value"],"PrimitiveStringMultiline":["value"],"LoraLoaderModelOnly":["lora_name","strength_model"]};
+  const KNOWN = {"UNETLoader":["unet_name","weight_dtype"],"CLIPLoader":["clip_name","type","device"],"VAELoader":["vae_name"],"LatentUpscaleModelLoader":["model_name"],"KSamplerSelect":["sampler_name"],"ManualSigmas":["sigmas"],"RandomNoise":["noise_seed","control_after_generate"],"CLIPTextEncode":["text"],"LTXVConditioning":["frame_rate"],"EmptyLTXVLatentVideo":["width","height","length","batch_size"],"LTXVEmptyLatentAudio":["frames_number","frame_rate","batch_size"],"LTXVDualCFGGuider":["video_cfg","audio_cfg"],"VAEDecodeTiled":["tile_size","overlap","temporal_size","temporal_overlap"],"CreateVideo":["fps","bit_depth"],"ImageFromBatch":["batch_index","length"],"SaveVideo":["filename_prefix","format","codec"],"LTXVImgToVideoInplace":["strength","bypass"],"LTXVAddGuide":["frame_idx","strength"],"AudioConcat":["direction"],"LoadImage":["image","upload"],"EasyCache":["reuse_threshold","start_percent","end_percent","verbose"],"PathchSageAttentionKJ":["sage_attention","allow_compile"],"PrimitiveInt":["value","fixed"],"MiniMaxH3ImageToVideo":["prompt","width","height","length"],"BasicScheduler":["scheduler","steps","denoise"],"PrimitiveFloat":["value"],"PrimitiveBoolean":["value"],"PrimitiveStringMultiline":["value"],"LoraLoaderModelOnly":["lora_name","strength_model"],"ColorMatch":["method","strength","multithread"],"ImageBatchJoinWithTransition":["start_index","interpolation","transition_type","transitioning_frames","blur_radius","reverse","device"],"H3AudioTrimStart":["seconds"],"RIFE VFI":["ckpt_name","clear_cache_after_n_frames","multiplier","fast_mode","ensemble","scale_factor"],"FreeMemoryImage":["aggressive"]};
   const PROMPT_KEYS = ["prompt","text","script","value","positive","prompts"];
   function linkMap(links){ const m={}; (links||[]).forEach(l=>{ if(Array.isArray(l)) m[l[0]]={o:l[1],os:l[2],t:l[3],ts:l[4]}; else if(l) m[l.id]={o:l.origin_id,os:l.origin_slot,t:l.target_id,ts:l.target_slot}; }); return m; }
   function toApi(wf, opts){
@@ -1674,11 +2298,28 @@ loadSettings();
   function addButtons(){
     const g = document.getElementById("btnGenerate"); if(!g || document.getElementById("btnApiExport")) return;
     const mk=(id,label,mode,tip)=>{ const b=document.createElement("button"); b.id=id; b.type="button"; b.className=g.className||"secondary"; if(!b.className) b.className="secondary"; b.textContent=label; b.title=tip; b.onclick=()=>{ pending=mode; g.click(); setTimeout(()=>{pending=null;},3000); }; return b; };
-    const b1=mk("btnApiExport","Download API JSON","api","ComfyUI API format (for /prompt, scripts, LM Studio)");
-    const b2=mk("btnApiExportPh","Download API JSON ({{PROMPT}})","ph","API format with the main prompt replaced by {{PROMPT}} – drop into C:\\Users\\Daddy\\comfy-mcp\\workflows");
+    const b1=mk("btnApiExport","Download API JSON (ready to run)","api","ComfyUI API format — run with /prompt, scripts, or the comfy MCP");
+    const b2=mk("btnApiExportPh","Download API JSON ({{PROMPT}})","ph","API format with the main prompt replaced by {{PROMPT}} – drop into %USERPROFILE%\\comfy-mcp\\workflows");
     g.after(b1); b1.after(b2); g.after(document.createTextNode(" ")); b1.after(document.createTextNode(" "));
   }
   if (document.readyState==="loading") document.addEventListener("DOMContentLoaded", addButtons); else addButtons();
+})();
+</script>
+<script>
+// Clear VRAM: ComfyUI's official /free endpoint (unloads models, frees memory)
+(function(){
+  const btn = document.getElementById("btnClearVram"); if (!btn) return;
+  btn.addEventListener("click", async () => {
+    const base = ((document.getElementById("comfyUrl") || {}).value || "http://127.0.0.1:8188").trim().replace(/\/+$/, "");
+    btn.disabled = true; const old = btn.textContent; btn.textContent = "Clearing...";
+    try {
+      const res = await fetch(base + "/free", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ unload_models: true, free_memory: true }) });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      showStatus("VRAM cleared: ComfyUI at " + base + " unloaded its models.", "success");
+    } catch (e) {
+      showStatus("Could not reach ComfyUI at " + base + ". Check the URL (Advanced model names > ComfyUI URL, e.g. http://127.0.0.1:8188, or another PC's LAN address) and that ComfyUI is running. If the browser blocks it, start ComfyUI with --enable-cors-header or use its own Manager > Unload Models. (" + (e.message || e) + ")", "error");
+    } finally { setTimeout(() => { btn.disabled = false; btn.textContent = old; }, 1500); }
+  });
 })();
 </script>
 </body>

@@ -1,6 +1,6 @@
 # Master Bot Briefing — MiniMax H3 on RTX PRO 6000
 
-**From:** Grok chat with Adam B (@DaExChef), 2026-09-01
+**From:** Grok chat with @DaExChef, 2026-09-01
 **Audience:** Master Grok Bot / any H3 video agent using this repo
 **Status:** Standing orders until superseded
 **Hardware assumed:** 1× NVIDIA RTX PRO 6000 Blackwell, 96 GB GDDR7

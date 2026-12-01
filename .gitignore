@@ -1,0 +1,5 @@
+# Local backups, renders and outputs (keep out of the repo)
+*.bak*
+*.mp4
+output/
+__pycache__/

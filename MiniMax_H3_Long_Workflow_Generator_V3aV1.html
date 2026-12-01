@@ -210,7 +210,7 @@
 
     <div id="lmstudioGroup" style="display:none">
       <label>LM Studio base URL</label>
-      <input type="text" id="lmstudioUrl" value="http://127.0.0.1:1234/v1" placeholder="http://192.168.1.20:1234/v1">
+      <input type="text" id="lmstudioUrl" value="http://127.0.0.1:1234/v1" placeholder="http://127.0.0.1:1234/v1">
       <label>Loaded models</label>
       <select id="lmstudioModelSelect">
         <option value="">Custom / type below</option>
@@ -445,7 +445,7 @@
       <li><strong>Overlap + crossfade</strong> (default 8 frames) blends the last 8 frames of clip N with the first 8 frames of clip N+1 using KJNodes <code>ImageBatchJoinWithTransition</code> (fade). The joined video is shorter by those overlap frames at each cut, and <code>H3AudioTrimStart</code> cuts the same number of seconds (overlap ÷ 24) off the start of the later clip’s audio so lip sync does not drift. With overlap set to 0 and last-frame on, V3’s 1-frame trim + ImageBatch path is used instead.</li>
       <li><strong>Color match</strong> (default on) runs KJNodes <code>ColorMatch</code> on each later clip against the previous clip’s last frame, then the join uses the graded frames. The next clip’s first_frame still comes from the raw generated last frame, not the graded copy.</li>
       <li><strong>RIFE</strong> (default off) interpolates the final joined video and raises FPS by the same multiplier (2× → 48 fps) so duration and audio stay aligned.</li>
-      <li><strong>True motion handoff</strong> (velocity across the cut) still needs <code>MiniMax_H3_Long_Workflow_Generator_V4.html</code> / <code>H3MultishotMemorySampler</code>. Invented nodes such as H3LatentHandoff or SeamSmoothOpticalFlow are not used here.</li>
+      <li><strong>True motion handoff</strong> (velocity across the cut) still needs <code>MiniMax_H3_PRO6000_Cinematic_Workflow_Generator.html</code> / <code>H3MultishotMemorySampler</code>. Invented nodes such as H3LatentHandoff or SeamSmoothOpticalFlow are not used here.</li>
       <li><strong>Speed stack (recommended)</strong>: keep SageAttention + EasyCache (already in the workflow) → add a Turbo LoRA (v4 / EMA preferred) → set Steps to 6–8. Peak VRAM stays roughly equal to a single clip because generation is sequential.</li>
       <li><strong>Start image</strong> (I2V mode) must closely match the first segment’s character, clothing, environment and framing for best results.</li>
     </ul>
@@ -1924,7 +1924,7 @@ loadSettings();
     const g = document.getElementById("btnGenerate"); if(!g || document.getElementById("btnApiExport")) return;
     const mk=(id,label,mode,tip)=>{ const b=document.createElement("button"); b.id=id; b.type="button"; b.className=g.className||"secondary"; if(!b.className) b.className="secondary"; b.textContent=label; b.title=tip; b.onclick=()=>{ pending=mode; g.click(); setTimeout(()=>{pending=null;},3000); }; return b; };
     const b1=mk("btnApiExport","Download API JSON","api","ComfyUI API format (for /prompt, scripts, LM Studio)");
-    const b2=mk("btnApiExportPh","Download API JSON ({{PROMPT}})","ph","API format with the main prompt replaced by {{PROMPT}} – drop into C:\\Users\\Daddy\\comfy-mcp\\workflows");
+    const b2=mk("btnApiExportPh","Download API JSON ({{PROMPT}})","ph","API format with the main prompt replaced by {{PROMPT}} – drop into %USERPROFILE%\\comfy-mcp\\workflows");
     g.after(b1); b1.after(b2); g.after(document.createTextNode(" ")); b1.after(document.createTextNode(" "));
   }
   if (document.readyState==="loading") document.addEventListener("DOMContentLoaded", addButtons); else addButtons();
@@ -1942,7 +1942,7 @@ loadSettings();
       if (!res.ok) throw new Error("HTTP " + res.status);
       showStatus("VRAM cleared: ComfyUI at " + base + " unloaded its models.", "success");
     } catch (e) {
-      showStatus("Could not reach ComfyUI at " + base + ". Check the URL (Advanced model names > ComfyUI URL, e.g. http://192.168.1.166:8188 for Bro) and that ComfyUI is running. If the browser blocks it, start ComfyUI with --enable-cors-header or use its own Manager > Unload Models. (" + (e.message || e) + ")", "error");
+      showStatus("Could not reach ComfyUI at " + base + ". Check the URL (Advanced model names > ComfyUI URL, e.g. http://127.0.0.1:8188, or another PC's LAN address) and that ComfyUI is running. If the browser blocks it, start ComfyUI with --enable-cors-header or use its own Manager > Unload Models. (" + (e.message || e) + ")", "error");
     } finally { setTimeout(() => { btn.disabled = false; btn.textContent = old; }, 1500); }
   });
 })();
